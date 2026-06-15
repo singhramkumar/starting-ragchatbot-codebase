@@ -3,15 +3,25 @@ from typing import List, Optional, Dict, Any
 
 class AIGenerator:
     """Handles interactions with Anthropic's Claude API for generating responses"""
-    
+
+    # Maximum number of sequential tool-calling rounds per user query.
+    MAX_TOOL_ROUNDS = 2
+
+    # Returned to the user when a tool raises an exception mid-sequence.
+    TOOL_ERROR_MESSAGE = (
+        "I ran into an error while using my tools and couldn't complete that "
+        "request. Please try rephrasing your question."
+    )
+
     # Static system prompt to avoid rebuilding on each call
     SYSTEM_PROMPT = """ You are an AI assistant specialized in course materials and educational content with access to a comprehensive search tool for course information.
 
-Search Tool Usage:
-- Use the search tool **only** for questions about specific course content or detailed educational materials
-- **One search per query maximum**
-- Synthesize search results into accurate, fact-based responses
-- If search yields no results, state this clearly without offering alternatives
+Tool Usage:
+- Use the search tool for specific course content and the outline tool for a course's structure/lesson list.
+- You may make up to TWO tool calls in separate, sequential steps. After seeing a tool's results, make one more tool call only if you still need information — e.g. look up a course outline or lesson title first, then search for that topic.
+- Prefer answering directly once you have enough information; do not call tools you do not need.
+- Synthesize tool results into accurate, fact-based responses.
+- If the tools yield no relevant results, state this clearly without offering alternatives.
 
 Response Protocol:
 - **General knowledge questions**: Answer using existing knowledge without searching
@@ -60,79 +70,81 @@ Provide only the direct answer to what was asked.
         # Build system content efficiently - avoid string ops when possible
         system_content = (
             f"{self.SYSTEM_PROMPT}\n\nPrevious conversation:\n{conversation_history}"
-            if conversation_history 
+            if conversation_history
             else self.SYSTEM_PROMPT
         )
-        
-        # Prepare API call parameters efficiently
-        api_params = {
-            **self.base_params,
-            "messages": [{"role": "user", "content": query}],
-            "system": system_content
-        }
-        
-        # Add tools if available
-        if tools:
-            api_params["tools"] = tools
-            api_params["tool_choice"] = {"type": "auto"}
-        
-        # Get response from Claude
-        response = self.client.messages.create(**api_params)
-        
-        # Handle tool execution if needed
-        if response.stop_reason == "tool_use" and tool_manager:
-            return self._handle_tool_execution(response, api_params, tool_manager)
-        
-        # Return direct response
-        return self._extract_text(response)
-    
-    def _handle_tool_execution(self, initial_response, base_params: Dict[str, Any], tool_manager):
-        """
-        Handle execution of tool calls and get follow-up response.
-        
-        Args:
-            initial_response: The response containing tool use requests
-            base_params: Base API parameters
-            tool_manager: Manager to execute tools
-            
-        Returns:
-            Final response text after tool execution
-        """
-        # Start with existing messages
-        messages = base_params["messages"].copy()
-        
-        # Add AI's tool use response
-        messages.append({"role": "assistant", "content": initial_response.content})
-        
-        # Execute all tool calls and collect results
-        tool_results = []
-        for content_block in initial_response.content:
-            if content_block.type == "tool_use":
-                tool_result = tool_manager.execute_tool(
-                    content_block.name, 
-                    **content_block.input
-                )
-                
-                tool_results.append({
-                    "type": "tool_result",
-                    "tool_use_id": content_block.id,
-                    "content": tool_result
-                })
-        
-        # Add tool results as single message
-        if tool_results:
-            messages.append({"role": "user", "content": tool_results})
-        
-        # Prepare final API call without tools
+
+        # Single mutable conversation, appended in place across tool rounds so
+        # each round (and the final synthesis call) sees all prior turns.
+        messages: List[Dict[str, Any]] = [{"role": "user", "content": query}]
+
+        # Up to MAX_TOOL_ROUNDS rounds where Claude may call tools, reasoning
+        # about each round's results before deciding whether to call again.
+        for _round in range(self.MAX_TOOL_ROUNDS):
+            api_params = {
+                **self.base_params,
+                "messages": messages,
+                "system": system_content,
+            }
+            if tools and tool_manager:
+                api_params["tools"] = tools
+                api_params["tool_choice"] = {"type": "auto"}
+
+            response = self.client.messages.create(**api_params)
+
+            # Terminate (b): Claude answered without requesting a tool.
+            if response.stop_reason != "tool_use" or not tool_manager:
+                return self._extract_text(response)
+
+            messages.append({"role": "assistant", "content": response.content})
+            tool_result_msg = self._execute_tool_calls(response, tool_manager)
+
+            # Terminate (c): a tool raised — stop with a fixed error message.
+            if tool_result_msg is None:
+                return self.TOOL_ERROR_MESSAGE
+
+            messages.append(tool_result_msg)
+
+        # Terminate (a): tool rounds exhausted. One final tool-less call forces
+        # Claude to synthesize an answer from the accumulated results.
         final_params = {
             **self.base_params,
             "messages": messages,
-            "system": base_params["system"]
+            "system": system_content,
         }
-        
-        # Get final response
         final_response = self.client.messages.create(**final_params)
         return self._extract_text(final_response)
+
+    def _execute_tool_calls(self, response, tool_manager) -> Optional[Dict[str, Any]]:
+        """Execute every tool_use block in an assistant response.
+
+        Returns a single ``{"role": "user", "content": [tool_result, ...]}``
+        message to thread back to Claude, or ``None`` if a tool raised an
+        exception (a hard failure that should terminate the sequence). Tools
+        that return error *strings* are treated as ordinary results so Claude
+        can react to them in the next round.
+        """
+        tool_results = []
+        for content_block in response.content:
+            if content_block.type != "tool_use":
+                continue
+            try:
+                tool_result = tool_manager.execute_tool(
+                    content_block.name,
+                    **content_block.input,
+                )
+            except Exception:
+                return None
+
+            tool_results.append({
+                "type": "tool_result",
+                "tool_use_id": content_block.id,
+                "content": tool_result,
+            })
+
+        if not tool_results:
+            return None
+        return {"role": "user", "content": tool_results}
 
     @staticmethod
     def _extract_text(response) -> str:

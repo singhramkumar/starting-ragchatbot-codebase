@@ -76,7 +76,7 @@ Implement the `Tool` ABC in `search_tools.py` (provide `get_tool_definition()` r
 
 | Setting | Default | Effect |
 |---|---|---|
-| `ANTHROPIC_MODEL` | `claude-sonnet-4-20250514` | Claude model used for generation |
+| `ANTHROPIC_MODEL` | `claude-sonnet-4-6` | Claude model used for generation |
 | `EMBEDDING_MODEL` | `all-MiniLM-L6-v2` | Sentence-transformer for ChromaDB embeddings |
 | `CHUNK_SIZE` | 800 chars | Max chunk size for document splitting |
 | `CHUNK_OVERLAP` | 100 chars | Overlap between consecutive chunks |
