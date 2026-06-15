@@ -100,11 +100,14 @@ class CourseSearchTool(Tool):
                 header += f" - Lesson {lesson_num}"
             header += "]"
             
-            # Track source for the UI
-            source = course_title
+            # Track source for the UI, with a clickable link when available
+            source_text = course_title
             if lesson_num is not None:
-                source += f" - Lesson {lesson_num}"
-            sources.append(source)
+                source_text += f" - Lesson {lesson_num}"
+                link = self.store.get_lesson_link(course_title, lesson_num)
+            else:
+                link = self.store.get_course_link(course_title)
+            sources.append({"text": source_text, "link": link})
             
             formatted.append(f"{header}\n{doc}")
         
@@ -172,7 +175,7 @@ class CourseOutlineTool(Tool):
         for lesson in lessons:
             lines.append(f"  {lesson.get('lesson_number')}. {lesson.get('lesson_title', '')}")
 
-        self.last_sources = [title]
+        self.last_sources = [{"text": title, "link": meta.get("course_link")}]
         return "\n".join(lines)
 
 
