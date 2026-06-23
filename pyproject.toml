@@ -17,4 +17,23 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pytest>=9.0.3",
+    "httpx>=0.27.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["backend/tests"]
+pythonpath = ["backend"]
+addopts = [
+    "-ra",
+    "--strict-markers",
+    "--strict-config",
+    "--tb=short",
+]
+markers = [
+    "api: tests that exercise FastAPI endpoints via TestClient",
+    "unit: fast component-level tests with no I/O",
+]
+filterwarnings = [
+    "ignore::DeprecationWarning",
+    "ignore::PendingDeprecationWarning",
 ]
