@@ -5,7 +5,15 @@ const API_URL = '/api';
 let currentSessionId = null;
 
 // DOM elements
-let chatMessages, chatInput, sendButton, totalCourses, courseTitles, newChatButton;
+let chatMessages, chatInput, sendButton, totalCourses, courseTitles, newChatButton, themeToggle;
+
+// Theme constants
+const THEME_STORAGE_KEY = 'rag-chatbot-theme';
+const THEME_DARK = 'dark';
+const THEME_LIGHT = 'light';
+
+// Apply theme as early as possible to avoid a flash of the wrong theme
+applyStoredTheme();
 
 // Initialize
 document.addEventListener('DOMContentLoaded', () => {
@@ -16,6 +24,10 @@ document.addEventListener('DOMContentLoaded', () => {
     totalCourses = document.getElementById('totalCourses');
     courseTitles = document.getElementById('courseTitles');
     newChatButton = document.getElementById('newChatButton');
+    themeToggle = document.getElementById('themeToggle');
+
+    // Sync the toggle's a11y state to whatever theme was applied pre-DOM
+    updateToggleA11y(getCurrentTheme());
 
     setupEventListeners();
     createNewSession();
@@ -33,6 +45,10 @@ function setupEventListeners() {
     // New chat
     newChatButton.addEventListener('click', startNewChat);
 
+    // Theme toggle (click + keyboard via native button semantics; Space/Enter handled by the browser)
+    if (themeToggle) {
+        themeToggle.addEventListener('click', toggleTheme);
+    }
 
     // Suggested questions
     document.querySelectorAll('.suggested-item').forEach(button => {
@@ -42,6 +58,51 @@ function setupEventListeners() {
             sendMessage();
         });
     });
+}
+
+// Theme Functions
+function getCurrentTheme() {
+    return document.documentElement.getAttribute('data-theme') === THEME_LIGHT
+        ? THEME_LIGHT
+        : THEME_DARK;
+}
+
+function applyStoredTheme() {
+    let stored = null;
+    try {
+        stored = localStorage.getItem(THEME_STORAGE_KEY);
+    } catch (e) {
+        // localStorage may be unavailable (private mode, etc.) — fall back to default
+    }
+    const theme = stored === THEME_LIGHT ? THEME_LIGHT : THEME_DARK;
+    setTheme(theme, { persist: false });
+}
+
+function setTheme(theme, { persist = true } = {}) {
+    document.documentElement.setAttribute('data-theme', theme);
+    if (persist) {
+        try {
+            localStorage.setItem(THEME_STORAGE_KEY, theme);
+        } catch (e) {
+            // Persistence is best-effort
+        }
+    }
+    updateToggleA11y(theme);
+}
+
+function updateToggleA11y(theme) {
+    if (!themeToggle) return;
+    const isLight = theme === THEME_LIGHT;
+    themeToggle.setAttribute('aria-pressed', String(isLight));
+    themeToggle.setAttribute(
+        'aria-label',
+        isLight ? 'Switch to dark theme' : 'Switch to light theme'
+    );
+}
+
+function toggleTheme() {
+    const next = getCurrentTheme() === THEME_LIGHT ? THEME_DARK : THEME_LIGHT;
+    setTheme(next);
 }
 
 

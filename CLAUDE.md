@@ -30,7 +30,19 @@ uv run uvicorn app:app ...      # run the server
 uv add <package>                # add a dependency
 ```
 
-No test suite or linter is configured in this project.
+No test suite is configured in this project.
+
+## Code Quality
+
+Code is formatted with **black** and linted with **ruff** (which also sorts imports). Both are dev dependencies; configuration lives in `pyproject.toml`. Use the scripts in `scripts/` from the project root:
+
+```bash
+./scripts/format.sh    # auto-fix: ruff --fix (imports/lint) + black formatting
+./scripts/lint.sh      # report lint issues without modifying files
+./scripts/quality.sh   # CI gate: black --check + ruff check (no modifications)
+```
+
+Run `./scripts/format.sh` before committing, and `./scripts/quality.sh` to verify the codebase passes (it exits non-zero on any failure).
 
 ## Architecture
 
