@@ -194,3 +194,135 @@ def test_app(stub_rag_system) -> FastAPI:
 @pytest.fixture
 def client(test_app: FastAPI) -> TestClient:
     return TestClient(test_app)
+
+
+# ===========================================================================
+# Component-level unit fixtures (VectorStore / CourseSearchTool / AIGenerator)
+#
+# These support the unit suites (test_course_search_tool, test_ai_generator,
+# test_rag_system, test_config). ``pythonpath = ["backend"]`` in pyproject lets
+# the bare imports below resolve regardless of the pytest invocation directory.
+# ===========================================================================
+import types  # noqa: E402
+
+from vector_store import SearchResults, VectorStore  # noqa: E402
+
+
+# ---------------------------------------------------------------------------
+# SearchResults factories
+# ---------------------------------------------------------------------------
+def make_search_results(
+    documents=None,
+    metadata=None,
+    distances=None,
+    error=None,
+):
+    """Build a SearchResults object for the three cases tests care about:
+    success (docs + metadata), empty (no docs), and error.
+    """
+    if error is not None:
+        return SearchResults.empty(error)
+    documents = documents if documents is not None else []
+    metadata = metadata if metadata is not None else []
+    distances = distances if distances is not None else [0.1] * len(documents)
+    return SearchResults(documents=documents, metadata=metadata, distances=distances)
+
+
+@pytest.fixture
+def search_results_factory():
+    return make_search_results
+
+
+@pytest.fixture
+def sample_success_results():
+    """A typical successful two-chunk search result."""
+    return make_search_results(
+        documents=["Chunk about retrieval.", "Chunk about embeddings."],
+        metadata=[
+            {"course_title": "RAG Course", "lesson_number": 1, "chunk_index": 0},
+            {"course_title": "RAG Course", "lesson_number": 2, "chunk_index": 1},
+        ],
+    )
+
+
+# ---------------------------------------------------------------------------
+# Vector store mock
+# ---------------------------------------------------------------------------
+@pytest.fixture
+def fake_vector_store():
+    """A MagicMock standing in for VectorStore with sensible defaults.
+
+    Tests override `.search.return_value` per-case. Link/metadata helpers
+    return stable values so source formatting is deterministic.
+    """
+    store = MagicMock(spec=VectorStore)
+    store.search.return_value = make_search_results()
+    store.get_lesson_link.return_value = "http://example.com/lesson"
+    store.get_course_link.return_value = "http://example.com/course"
+    store._resolve_course_name.return_value = "RAG Course"
+    store.get_all_courses_metadata.return_value = [
+        {
+            "title": "RAG Course",
+            "course_link": "http://example.com/course",
+            "instructor": "Ada",
+            "lessons": [
+                {"lesson_number": 1, "lesson_title": "Intro", "lesson_link": "http://example.com/l1"},
+                {"lesson_number": 2, "lesson_title": "Embeddings", "lesson_link": "http://example.com/l2"},
+            ],
+        }
+    ]
+    return store
+
+
+# ---------------------------------------------------------------------------
+# Anthropic response shaping helpers
+# ---------------------------------------------------------------------------
+def _text_block(text):
+    block = types.SimpleNamespace()
+    block.type = "text"
+    block.text = text
+    return block
+
+
+def _tool_use_block(name, tool_input, block_id="toolu_123"):
+    block = types.SimpleNamespace()
+    block.type = "tool_use"
+    block.name = name
+    block.input = tool_input
+    block.id = block_id
+    return block
+
+
+def make_text_response(text="Here is the answer."):
+    """A normal (non-tool) Claude response."""
+    resp = types.SimpleNamespace()
+    resp.stop_reason = "end_turn"
+    resp.content = [_text_block(text)]
+    return resp
+
+
+def make_tool_use_response(tool_name="search_course_content", tool_input=None, block_id="toolu_123"):
+    """A Claude response asking to call a tool."""
+    tool_input = tool_input if tool_input is not None else {"query": "retrieval"}
+    resp = types.SimpleNamespace()
+    resp.stop_reason = "tool_use"
+    resp.content = [_tool_use_block(tool_name, tool_input, block_id)]
+    return resp
+
+
+def make_empty_response():
+    """A degenerate response with no text block (tests the fallback path)."""
+    resp = types.SimpleNamespace()
+    resp.stop_reason = "end_turn"
+    resp.content = []
+    return resp
+
+
+@pytest.fixture
+def anthropic_responses():
+    """Expose the response builders as a small namespace for tests."""
+    return types.SimpleNamespace(
+        text=make_text_response,
+        tool_use=make_tool_use_response,
+        empty=make_empty_response,
+    )
